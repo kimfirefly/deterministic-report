@@ -1,0 +1,33 @@
+{
+  "name": "deterministic-report",
+  "version": "1.0.0",
+  "description": "Zero-dependency deterministic Markdown report renderer for structured JSON evidence.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "main": "./render-report.mjs",
+  "exports": {
+    ".": "./render-report.mjs"
+  },
+  "bin": {
+    "deterministic-report": "./render-report.mjs"
+  },
+  "files": [
+    "render-report.mjs",
+    "README.md",
+    "README.zh.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "keywords": [
+    "deterministic",
+    "markdown",
+    "report",
+    "json",
+    "renderer"
+  ]
+}

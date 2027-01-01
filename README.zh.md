@@ -1,0 +1,170 @@
+# deterministic-report
+
+零 npm 依赖的 Node.js ESM 工具与库：把结构化 JSON 证据（agents、tasks、时间线 events、checks）渲染为**确定性** Markdown 报告。相同输入字节在不同运行时刻、工作目录、locale 和时区下，输出逐字节一致。
+
+- 中文文档：本文件 · English: [README.md](README.md)
+- 许可证：[MIT](LICENSE)
+
+## 功能特性
+
+- **零依赖、纯离线**：只使用 Node 内置模块（`node:fs`、`node:crypto`、`node:util`、`node:url`、`node:process`），不访问网络、不需要 `node_modules`、无需编译构建。
+- **天然确定性**：固定章节与列顺序；按 UTF-16 码元排序（绝不使用 `localeCompare`）；稳定排序处理并列；LF 换行、UTF-8 无 BOM；固定计数与整数输出格式。
+- **严格 Schema 校验**：检查必填字段、类型、非空字符串、有限整数 `revision`、`checks[].result` 枚举（`PASS` / `FAIL` / `SKIP`）、`tasks[].id` 与 `checks[].id` 唯一性，并给出 `tasks[0].owner` 这类精确字段路径。
+- **纯函数库接口**：`renderReport` 不修改入参，也不读取文件系统、时钟、环境变量或随机数；`renderFromFile` 的输出与 CLI 渲染该文件的结果逐字节一致（含原始字节 SHA-256）。
+
+## 环境要求
+
+- Node.js **>= 18**（只使用 Node 18 已具备的 API；测试使用 `node:test`、`fs.rmSync` 和 `fatal: true` 的 `TextDecoder`）。
+- 已在 Windows 上用 **Node.js v24.24.0** 实测。运行工具或测试均无需执行 `npm install`。
+
+## CLI 用法
+
+在本目录下运行（或在任意目录使用 `render-report.mjs` 的完整路径）：
+
+```bash
+# 输出到 stdout（位置参数传入输入路径）
+node render-report.mjs examples/team-report.json
+
+# 等价的显式参数写法
+node render-report.mjs --input examples/team-report.json --stdout
+
+# 写入文件（此时 stdout 完全为空）
+node render-report.mjs --input examples/team-report.json --output report.md
+node render-report.mjs examples/team-report.json -o report.md
+
+# 打印帮助并以退出码 0 结束（必须单独使用）
+node render-report.mjs --help
+```
+
+选项与行为约定：
+
+| 选项 | 说明 |
+| --- | --- |
+| 位置参数 `<input.json>` 或 `-i, --input <path>` | 输入 JSON 文件路径。位置参数与 `--input` 二选一，不能同时给出。 |
+| `-o, --output <path>` | 把报告写入指定文件（UTF-8、LF、无 BOM）。只能指定一次。 |
+| `--stdout` | 输出到 stdout。省略 `--output` 时本来就会输出到 stdout；`--stdout` 与 `--output` 同用视为冲突报错。 |
+| `-h, --help` | 向 stdout 打印用法并以 0 退出。必须作为唯一参数传入。 |
+
+输出与错误契约：
+
+- 先完整读取、解析、校验并渲染，全部成功后才输出正文或写目标文件。
+- 任何错误统一以退出码 **1** 结束：stderr 输出 `[render-report.mjs] error: ...`（参数错误后附用法说明），stdout 输出 **0 字节**，且不创建、不覆盖 `--output` 指定目标。脚本设置 `process.exitCode` 自然退出而不调用 `process.exit()`，避免管道下 stdout 被截断。
+- **不会自动创建 `--output` 的父目录**：父目录不存在时写入失败、退出码为 1。请先自行创建目录。
+- 除显式指定的 `--output` 文件外，渲染器不写任何文件、临时文件或缓存。
+
+## 库用法
+
+`package.json` 声明 `"type": "module"`，包入口指向 `render-report.mjs`。可以直接按文件路径导入：
+
+```js
+import { readFileSync } from 'node:fs';
+import { renderReport, renderFromFile, validateInput, ReportError } from './render-report.mjs';
+
+// 1) 传入普通 JS 对象（纯函数，不修改入参）
+const obj = JSON.parse(readFileSync('examples/team-report.json', 'utf8'));
+const markdownFromObject = renderReport(obj);
+
+// 2) 传入原始 JSON 字节（Buffer 或 string）：对原始字节计算哈希
+const markdownFromBytes = renderReport(readFileSync('examples/team-report.json'));
+
+// 3) 传入文件路径：与 renderReport(文件原始字节) 及 CLI 输出完全一致
+const markdownFromFile = renderFromFile('examples/team-report.json');
+```
+
+导出项：
+
+- `renderReport(input)`：接受普通对象、JSON 字符串或包含 UTF-8 JSON 的 `Buffer`，同步返回 Markdown 字符串；JSON 语法错误、非法 UTF-8 或 Schema 违规时抛出 `ReportError`。
+- `renderFromFile(inputPath)`：读取普通 UTF-8 文件并返回 Markdown 字符串，与 CLI 渲染该文件的结果逐字节一致。
+- `validateInput(data)`：校验并返回只含已知 Schema 字段的新规范化对象；失败时抛出 `ReportError`。
+- `canonicalJson(value)`：返回所有对象键按 UTF-16 码元排序后的 JSON 字符串（数组顺序保持不变）。
+- `ReportError`：错误类（含 `.showUsage` 布尔属性）；同时导出常量 `RESULTS`（`['PASS', 'FAIL', 'SKIP']`）、`GENERATOR_NAME` 和函数 `eventTimeKey(time)`。
+
+## 输入 JSON Schema
+
+根节点必须是 JSON object。「非空字符串」指 `value.trim()` 非空（渲染时保留原始字符串）。输入若以 UTF-8 BOM 开头，解析 JSON 前会去掉 BOM；输入必须是合法 UTF-8。
+
+| 字段路径 | 类型 | 必填 | 规则 |
+| --- | --- | --- | --- |
+| `projectId` | string | 是 | 非空字符串，显示在一级标题中 |
+| `generatedAt` | string | 是 | 非空字符串，原样显示在一级标题中；绝不取系统当前时间，也不限制日期格式 |
+| `agents` | array | 是 | 可为 `[]`；元素必须为 object |
+| `agents[].name` | string | 是 | 非空字符串；agents 按此字段排序（允许同名，稳定排序保持输入顺序） |
+| `agents[].role` | string | 是 | 非空字符串 |
+| `agents[].status` | string | 是 | 非空字符串（不限定枚举） |
+| `tasks` | array | 是 | 可为 `[]`；元素必须为 object |
+| `tasks[].id` | string | 是 | 非空字符串，**全部 tasks 内唯一** |
+| `tasks[].subject` | string | 是 | 非空字符串 |
+| `tasks[].owner` | string | 是 | 非空字符串 |
+| `tasks[].status` | string | 是 | 非空字符串（不限定枚举；概览按实际出现的状态计数） |
+| `tasks[].blockedBy` | string[] | 是 | 可为 `[]`；每个元素必须是非空字符串 |
+| `tasks[].revision` | number | 是 | 有限整数（`Number.isInteger`）；`"2"`、`2.5`、`null` 均报错 |
+| `tasks[].writeScopes` | string[] | 是 | 可为 `[]`；每个元素必须是非空字符串 |
+| `events` | array | 是 | 可为 `[]`；元素必须为 object |
+| `events[].time` | string | 是 | 非空字符串；按下文时间规则参与排序 |
+| `events[].actor` | string | 是 | 非空字符串 |
+| `events[].action` | string | 是 | 非空字符串 |
+| `events[].detail` | string | 是 | 非空字符串 |
+| `checks` | array | 是 | 可为 `[]`；元素必须为 object |
+| `checks[].id` | string | 是 | 非空字符串，**全部 checks 内唯一** |
+| `checks[].name` | string | 是 | 非空字符串 |
+| `checks[].result` | string | 是 | 仅允许 `"PASS"`、`"FAIL"`、`"SKIP"`（区分大小写） |
+| `checks[].evidence` | string | 是 | 非空字符串 |
+
+**未知字段**：不参与校验和正文渲染（可附加 `note` 等辅助信息），但属于被哈希的输入内容，因此会改变末行 `input SHA-256`。**重复 id**：`tasks[].id` 或 `checks[].id` 重复即报错。四个顶层数组都允许为空数组：表格仍输出表头与分隔行，只是没有数据行。
+
+## 输出格式与确定性保证
+
+章节固定自上而下输出：`# Team Report: <projectId> (<generatedAt>)`、`## Summary`（4 条计数列表）、`## Agents`、`## Tasks`、`## Events Timeline`、`## Checks`，随后是 `---` 和末行 `Generated by render-report.mjs; input SHA-256: <hex>`。全文仅 LF（`\n`）换行、无 BOM，末尾恰好一个换行。
+
+排序规则：
+
+- 字符串一律按 **UTF-16 码元升序**（`a < b ? -1 : a > b ? 1 : 0`）比较，绝不调用 `localeCompare`，不受系统语言环境干扰；所有排序都是**稳定排序**（比较相等时保持输入顺序）。
+- `agents` 按 `name` 排序；`tasks` 与 `checks` 按 `id` 排序。`id` 为纯字典序：`T10` 排在 `T2` 之前；如需自然数字顺序请零填充编号（如 `T01`..`T10`）。
+- `events` 按时间升序排列：
+  1. `time` 匹配 `YYYY-MM-DD[T ]HH:MM:SS[.fraction][Z|±HH:MM|±HHMM]` 时，换算为 UTC epoch 毫秒数。`Z` 和无后缀都按 UTC 解释（**不依赖本机时区**）；`+08:00`、`-0500` 等偏移按规则折算。不存在的日历日期（如 2 月 30 日）或非法偏移视为不可解析。
+  2. 可解析事件按 epoch 升序；epoch 相同时先按 `time` 原始字符串码元序，再按输入顺序。
+  3. 不可解析的 `time` 排在所有可解析事件**之后**，按原始字符串码元序排序，再按输入顺序。
+
+转义与格式规则：
+
+- 表格单元格：换行（`\r\n`、`\r`、`\n`）替换为一个空格，`|` 转义为 `\|`，不会撑破表格行。
+- 标题中的 `projectId`、`generatedAt`：换行替换为一个空格，其余字符原样输出。
+- `blockedBy`、`writeScopes`：空数组显示为 `-`；非空数组用 `, ` 连接。
+- 概览中的任务状态按键名码元升序，只列实际出现的状态（无任务时显示 `none`）；checks 固定列出 `PASS`、`FAIL`、`SKIP` 三项，计数为 0 也显示。
+
+确定性来源：
+
+- 不调用 `Date.now()`、不读取当前时间、不调用 `Math.random()` / 随机 UUID、不访问网络或子进程，也不在输出中嵌入运行时时间、本地时区、cwd 或本机路径；`generatedAt` 完全由输入提供。
+- `TextDecoder` 严格 UTF-8 解码、`JSON.parse`、`Date.UTC` 运算和整数转字符串在相同 ECMAScript 语义下结果固定。
+- **末行输入 SHA-256**：
+  - 文件/CLI 输出以及 `renderReport(Buffer 或 string)`：对**原始输入字节**计算哈希（含 BOM 与空白字符）。文件里改空白、改键书写顺序、加 BOM 都会改变末行哈希，即使正文内容不变。
+  - `renderReport(普通对象)`：没有原始文件字节，因此对 `canonicalJson(input)` 的 UTF-8 字节计算哈希（所有对象键递归排序）。这样对象入参的输出不受对象键插入顺序影响，同时仍能反映数组顺序、未知字段和字段值的变化。
+
+## 测试命令
+
+无需安装依赖，直接运行：
+
+```bash
+npm test
+# 或直接：
+node --test test/*.test.mjs
+```
+
+在不展开 glob 的 shell 中（例如旧版本 Node 搭配 `cmd.exe`），也可以直接运行不带参数的 `node --test` 自动发现 `test/` 下的测试文件。
+
+测试覆盖：库纯函数性与不可变性、键顺序/数组顺序扰动、排序与转义、UTF-8/BOM、Schema 与 CLI 错误、跨进程字节与哈希一致（含不同 `TZ` 与工作目录）、`--help`、`--stdout` 与写文件等价性、输出目录不存在、报错时保留既有目标文件等。所有测试输出只写入系统临时目录，并在结束后清理。
+
+## GitHub Actions CI 模板
+
+仓库在 `ci/test.yml` 提供现成工作流模板（`permissions: contents: read`、`actions/setup-node@v4`、`ubuntu-latest` 上 Node `20.x` / `22.x` matrix，执行 `npm test`）。放在 `ci/` 下是为了避免直接触发；如需在 GitHub 仓库中启用，复制到 workflows 目录即可：
+
+```bash
+mkdir -p .github/workflows
+cp ci/test.yml .github/workflows/test.yml
+```
+
+## 测试口径与已知边界（Testing scope & limitations）
+
+- **实测口径**：完整自动化测试已在 Windows 本机使用 Node.js **v24.24.0** 执行通过（18 个用例全部 pass，0 fail、0 skipped）。CI 模板面向 Ubuntu 上的 Node **20.x / 22.x**，包声明兼容 Node `>=18`；这些 matrix 任务属于随附配置，本次未实际跑过 CI 任务。
+- **测试覆盖的输入类型**：UTF-8 JSON 字符串、`Buffer`、带/不带 BOM 的文件、普通 JS 对象（含被冻结对象）、ASCII 文本、混用时区与无时区的时间字符串、不可解析时间字符串、空数组、空 `blockedBy`/`writeScopes`、含竖线与换行的文本、未知附加字段、非法 JSON 语法、非法 UTF-8 字节、非 object 根节点、缺必填/类型错误/纯空白字符串、非整数 `revision`、非法 `result` 枚举、重复 id、CLI 参数冲突、输入文件不存在、输入路径为目录、输出目录不存在等。
+- **不支持与已知边界**：仅支持 JSON 输入（不支持 YAML、CSV 或流式大 JSON 分片解析）。报告章节标题和表头固定为英文，不提供自定义模板、多语言标签或自定义列。事件时间排序精度为**毫秒**：小数点后第 4 位起在计算 epoch 时截断，再按原始字符串打破平局；年份 `0000`–`0099` 因 JavaScript `Date.UTC` 的两位年份映射导致 UTC 往返校验不通过，会按不可解析时间排在末尾。`revision` 接受任意有限 `Number.isInteger` 值，但超出 `Number.MAX_SAFE_INTEGER`（`2^53 - 1`）的整数受 JS 双精度浮点舍入与格式化规则约束，建议使用安全整数范围内的值。

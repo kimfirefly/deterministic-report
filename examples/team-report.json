@@ -1,0 +1,126 @@
+{
+  "projectId": "demo-workflow-2026",
+  "generatedAt": "2026-05-20T12:00:00Z",
+  "agents": [
+    {
+      "name": "gamma-agent",
+      "role": "Reviewer",
+      "status": "active"
+    },
+    {
+      "name": "alpha-agent",
+      "role": "Implementer",
+      "status": "active"
+    },
+    {
+      "name": "beta-agent",
+      "role": "Integrator",
+      "status": "idle"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "T03",
+      "subject": "Publish release notes",
+      "owner": "beta-agent",
+      "status": "pending",
+      "blockedBy": ["T02"],
+      "revision": 1,
+      "writeScopes": ["docs/release-notes.md"]
+    },
+    {
+      "id": "T01",
+      "subject": "Implement report renderer",
+      "owner": "alpha-agent",
+      "status": "completed",
+      "blockedBy": [],
+      "revision": 3,
+      "writeScopes": ["src/renderer.mjs", "test/renderer.test.mjs"]
+    },
+    {
+      "id": "T05",
+      "subject": "Archive build artifacts",
+      "owner": "beta-agent",
+      "status": "pending",
+      "blockedBy": [],
+      "revision": 1,
+      "writeScopes": []
+    },
+    {
+      "id": "T02",
+      "subject": "Review renderer contract",
+      "owner": "gamma-agent",
+      "status": "in_progress",
+      "blockedBy": ["T01"],
+      "revision": 2,
+      "writeScopes": ["reviews/contract.md"]
+    },
+    {
+      "id": "T04",
+      "subject": "Run offline self-checks",
+      "owner": "alpha-agent",
+      "status": "completed",
+      "blockedBy": ["T01"],
+      "revision": 2,
+      "writeScopes": ["reports/self-check.md"]
+    }
+  ],
+  "events": [
+    {
+      "time": "2026-05-20T12:05:00Z",
+      "actor": "gamma-agent",
+      "action": "claim",
+      "detail": "Claimed T02 for contract review"
+    },
+    {
+      "time": "2026-05-20T19:30:00+08:00",
+      "actor": "beta-agent",
+      "action": "dispatch",
+      "detail": "Created task board and dispatched T01"
+    },
+    {
+      "time": "2026-05-20T11:35:00Z",
+      "actor": "alpha-agent",
+      "action": "start",
+      "detail": "Started T01 (revision 1 -> 2)"
+    },
+    {
+      "time": "2026-05-20T11:50:00Z",
+      "actor": "alpha-agent",
+      "action": "complete",
+      "detail": "Completed T01 and updated write scopes"
+    },
+    {
+      "time": "2026-05-20T12:20:00Z",
+      "actor": "beta-agent",
+      "action": "summarize",
+      "detail": "Collected check results into summary"
+    }
+  ],
+  "checks": [
+    {
+      "id": "C03",
+      "name": "Optional signed manifest",
+      "result": "SKIP",
+      "evidence": "Signing is optional and was not enabled for this example"
+    },
+    {
+      "id": "C01",
+      "name": "Byte-identical repeated rendering",
+      "result": "PASS",
+      "evidence": "Two separate runs produced identical output digests"
+    },
+    {
+      "id": "C04",
+      "name": "Legacy schema import",
+      "result": "FAIL",
+      "evidence": "Sample legacy record used numeric task ids instead of strings"
+    },
+    {
+      "id": "C02",
+      "name": "Malformed input rejected cleanly",
+      "result": "PASS",
+      "evidence": "Invalid records exit non-zero with empty stdout"
+    }
+  ]
+}
